@@ -1,4 +1,5 @@
-name: MATHCORE AI Build
+
+name: MATHCORE AI - Android Build
 
 on:
   push:
@@ -10,35 +11,51 @@ permissions:
 
 jobs:
   build:
+    name: Build MATHCORE AI APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download project
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Java 17
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Verify Java
-        run: |
-          java -version
-          echo "JAVA_HOME=$JAVA_HOME"
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Extract project
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Extract MATHCORE AI
         run: |
           sudo apt-get update
-          sudo apt-get install -y unzip curl
+          sudo apt-get install -y unzip
           ARCHIVE=$(find . -maxdepth 1 -iname '*.zip' | head -n 1)
-          test -n "$ARCHIVE"
+
+          if [ -z "$ARCHIVE" ]; then
+            echo "ERROR: ZIP archive not found"
+            exit 1
+          fi
+
           mkdir extracted
           unzip -q "$ARCHIVE" -d extracted
-          mkdir -p app/src
-          cp -R extracted/MATHCORE_AI_Update/app/src/. app/src/
 
-      - name: Create Gradle project
+          SOURCE="extracted/MATHCORE_AI_Update/app/src"
+
+          if [ ! -f "$SOURCE/main/java/com/mathcore/ai/MathCoreApp.kt" ]; then
+            echo "ERROR: MathCoreApp.kt not found"
+            exit 1
+          fi
+
+          mkdir -p app/src
+          cp -R "$SOURCE/." app/src/
+
+      - name: Create Gradle configuration
         run: |
           cat > settings.gradle.kts <<'EOF'
           pluginManagement {
@@ -48,6 +65,7 @@ jobs:
                   gradlePluginPortal()
               }
           }
+
           dependencyResolutionManagement {
               repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
               repositories {
@@ -55,6 +73,7 @@ jobs:
                   mavenCentral()
               }
           }
+
           rootProject.name = "MATHCORE AI"
           include(":app")
           EOF
@@ -66,6 +85,15 @@ jobs:
               id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
           }
           EOF
+
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          android.enableJetifier=true
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          org.gradle.parallel=true
+          EOF
+
+          mkdir -p app/src/main/java/com/mathcore/ai
 
           cat > app/build.gradle.kts <<'EOF'
           plugins {
@@ -83,16 +111,26 @@ jobs:
                   minSdk = 23
                   targetSdk = 35
                   versionCode = 1
-                  versionName = "1.0"
+                  versionName = "1.0.0"
               }
 
               buildFeatures {
                   compose = true
               }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
           }
 
           dependencies {
               implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+
               implementation("androidx.activity:activity-compose:1.9.3")
               implementation("androidx.compose.ui:ui")
               implementation("androidx.compose.ui:ui-graphics")
@@ -100,26 +138,29 @@ jobs:
               implementation("androidx.compose.foundation:foundation")
               implementation("androidx.compose.material3:material3")
               implementation("androidx.compose.animation:animation")
-              implementation("androidx.compose.ui:ui-util")
               implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+
               debugImplementation("androidx.compose.ui:ui-tooling")
           }
           EOF
 
-          mkdir -p app/src/main/java/com/mathcore/ai
-
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
               <application
+                  android:label="MATHCORE AI"
                   android:theme="@android:style/Theme.Material.Light.NoActionBar"
-                  android:label="MATHCORE AI">
+                  android:allowBackup="true">
+
                   <activity
                       android:name=".MainActivity"
                       android:exported="true">
+
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
+
                   </activity>
               </application>
           </manifest>
@@ -135,6 +176,7 @@ jobs:
           class MainActivity : ComponentActivity() {
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+
                   setContent {
                       MathCoreApp()
                   }
@@ -142,27 +184,29 @@ jobs:
           }
           EOF
 
-          mkdir -p app/src/main/res/drawable-nodpi
-          cp extracted/MATHCORE_AI_Update/app/src/main/res/drawable-nodpi/mathcore_cover.png app/src/main/res/drawable-nodpi/
-
-      - name: Install Gradle 8.10.2
+      - name: Install Gradle
         run: |
           curl -fsSL https://services.gradle.org/distributions/gradle-8.10.2-bin.zip -o gradle.zip
           unzip -q gradle.zip -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/gradle-8.10.2/bin" >> "$GITHUB_PATH"
 
-      - name: Verify Gradle
+      - name: Verify project
         run: |
+          java -version
           gradle --version
+          test -f app/src/main/java/com/mathcore/ai/MathCoreApp.kt
+          test -f app/src/main/java/com/mathcore/ai/motion/MathCoreMotion.kt
+          test -f gradle.properties
 
-      - name: Build APK
+      - name: Build Android APK
         run: |
-          gradle --no-daemon assembleDebug
+          gradle --no-daemon clean assembleDebug
 
-      - name: Upload APK
+      - name: Upload MATHCORE AI APK
         uses: actions/upload-artifact@v4
         with:
           name: MATHCORE-AI-APK
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 14
           
